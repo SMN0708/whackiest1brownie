@@ -1,0 +1,74 @@
+name: Generate README for Any Repo
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_repo:
+        description: "Target GitHub repo (owner/repo, e.g. SMN0708/my-project)"
+        required: true
+        type: string
+      branch:
+        description: "Branch to analyze (leave empty for default branch)"
+        required: false
+        default: ""
+        type: string
+      problem_statement:
+        description: "Optional hackathon problem statement"
+        required: false
+        default: ""
+        type: string
+
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout wHACKiest toolkit
+        uses: actions/checkout@v4
+        with:
+          path: whackiest-tool
+
+      - name: Checkout target repository
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.target_repo }}
+          ref: ${{ inputs.branch }}
+          path: target-repo
+          fetch-depth: 20
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Generate personalized README
+        env:
+          PYTHONPATH: ${{ github.workspace }}/whackiest-tool/src
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          INPUT_PROBLEM: ${{ inputs.problem_statement }}
+          TARGET_REPO: ${{ inputs.target_repo }}
+        run: |
+          ARGS=(--repo target-repo --output target-repo/README.md --write --json-meta)
+          if [ -n "$INPUT_PROBLEM" ]; then
+            ARGS+=(--problem-statement "$INPUT_PROBLEM")
+          fi
+
+          META_JSON=$(python -m whackiest.cli generate-readme "${ARGS[@]}")
+          CATEGORY=$(python -c 'import json,sys; print(json.loads(sys.argv[1]).get("category","unknown"))' "$META_JSON")
+          SOURCE=$(python -c 'import json,sys; print(json.loads(sys.argv[1]).get("source","unknown"))' "$META_JSON")
+
+          {
+            echo "# Personalized README for \`$TARGET_REPO\`"
+            echo ""
+            echo "- **Detected Category:** \`$CATEGORY\`"
+            echo "- **Generated via:** \`$SOURCE\`"
+            echo ""
+            echo "---"
+            echo ""
+            cat target-repo/README.md
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload generated README.md
+        uses: actions/upload-artifact@v4
+        with:
+          name: generated-README
+          path: target-repo/README.md
