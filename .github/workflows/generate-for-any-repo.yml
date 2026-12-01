@@ -27,13 +27,16 @@ jobs:
         with:
           path: whackiest-tool
 
-      - name: Checkout target repository
-        uses: actions/checkout@v4
-        with:
-          repository: ${{ inputs.target_repo }}
-          ref: ${{ inputs.branch }}
-          path: target-repo
-          fetch-depth: 20
+      - name: Clone target repository
+        env:
+          TARGET_REPO: ${{ inputs.target_repo }}
+          TARGET_BRANCH: ${{ inputs.branch }}
+        run: |
+          if [ -n "$TARGET_BRANCH" ]; then
+            git clone --depth 20 --branch "$TARGET_BRANCH" "https://github.com/${TARGET_REPO}.git" target-repo
+          else
+            git clone --depth 20 "https://github.com/${TARGET_REPO}.git" target-repo
+          fi
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -47,7 +50,7 @@ jobs:
           INPUT_PROBLEM: ${{ inputs.problem_statement }}
           TARGET_REPO: ${{ inputs.target_repo }}
         run: |
-          ARGS=(--repo target-repo --output target-repo/README.md --write --json-meta)
+          ARGS=(--repo target-repo --output README.md --write --json-meta)
           if [ -n "$INPUT_PROBLEM" ]; then
             ARGS+=(--problem-statement "$INPUT_PROBLEM")
           fi

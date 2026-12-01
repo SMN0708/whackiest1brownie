@@ -158,6 +158,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             )
             markdown, identity = generate_readme(ctx, use_llm=not args.offline)
             if args.write:
+                out_path.parent.mkdir(parents=True, exist_ok=True)
                 out_path.write_text(markdown, encoding="utf-8")
                 if args.json_meta:
                     print(json.dumps(asdict(identity)))
