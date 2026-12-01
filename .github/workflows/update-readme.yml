@@ -1,0 +1,38 @@
+name: Update Personalized README
+
+on:
+  push:
+    branches: [main, master]
+    paths-ignore:
+      - "README.md"
+      - "**/*.png"
+      - "**/*.jpg"
+      - "**/*.svg"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Apply mode: 'pr' or 'commit'"
+        default: "pr"
+        required: false
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  update-readme:
+    # Prevent bot-triggered infinite loops
+    if: "!contains(github.event.head_commit.message, '[skip ci]')"
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 20
+
+      - name: Run wHACKiest README Generator
+        uses: ./
+        with:
+          gemini-api-key: ${{ secrets.GEMINI_API_KEY }}
+          mode: ${{ github.event.inputs.mode || 'pr' }}
+          readme-path: README.md
