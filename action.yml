@@ -77,14 +77,15 @@ runs:
 
         META_JSON=$(python -m whackiest.cli generate-readme "${ARGS[@]}" --json-meta)
         CATEGORY=$(python -c 'import json,sys; print(json.loads(sys.argv[1]).get("category","unknown"))' "$META_JSON")
+        SOURCE=$(python -c 'import json,sys; print(json.loads(sys.argv[1]).get("source","unknown"))' "$META_JSON")
         echo "category=$CATEGORY" >> "$GITHUB_OUTPUT"
 
         if git diff --quiet -- "$INPUT_README_PATH"; then
           echo "updated=false" >> "$GITHUB_OUTPUT"
-          echo "README is already up to date."
+          echo "README is already up to date (category: $CATEGORY, source: $SOURCE)."
         else
           echo "updated=true" >> "$GITHUB_OUTPUT"
-          echo "README updated for detected category: $CATEGORY"
+          echo "README updated (category: $CATEGORY, source: $SOURCE)."
         fi
 
     - name: Commit directly to branch
@@ -115,7 +116,7 @@ runs:
         git checkout -B "$INPUT_PR_BRANCH"
         git add "$INPUT_README_PATH"
         git commit -m "$INPUT_COMMIT_MSG"
-        git push --force-with-lease origin "$INPUT_PR_BRANCH"
+        git push --force origin "$INPUT_PR_BRANCH"
 
         if ! gh pr view "$INPUT_PR_BRANCH" >/dev/null 2>&1; then
           gh pr create \
