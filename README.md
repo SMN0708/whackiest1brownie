@@ -68,6 +68,7 @@ whackiest install
 ### Useful CLI Commands
 
 ```bash
+whackiest commit                # Interactive classify + commit without opening an external editor
 whackiest classify              # Preview classification for staged changes
 whackiest classify --offline    # Classify using offline heuristics only
 whackiest validate "whack: add oauth flow"
@@ -104,7 +105,7 @@ jobs:
           fetch-depth: 20
 
       - name: Generate Personalized README
-        uses: <your-org>/<your-repo>@main
+        uses: SMN0708/whackiest1brownie@main
         with:
           gemini-api-key: ${{ secrets.GEMINI_API_KEY }}
           problem-statement-path: PROBLEM.md   # optional; auto-discovers PROBLEM.md / CHALLENGE.md

@@ -3,11 +3,22 @@
 from __future__ import annotations
 
 import re
+import sys
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional
 
 from .llm import GeminiClient, GeminiError
 from .repo_analyzer import RepoContext
+
+CATEGORY_DISPLAY_NAMES: Dict[str, str] = {
+    "ai-ml": "AI/ML",
+    "fintech": "Fintech",
+    "web-app": "Web Application",
+    "devtool": "Developer Tool",
+    "api-service": "API Service",
+    "mobile": "Mobile App",
+    "library": "Library",
+}
 
 PRESERVE_BLOCK_RE = re.compile(
     r"(<!--\s*whackiest:preserve:start(?:\s+id=([a-zA-Z0-9_-]+))?\s*-->.*?<!--\s*whackiest:preserve:end\s*-->)",
@@ -160,7 +171,8 @@ def analyze_project_identity(
             system_instruction=IDENTITY_SYSTEM_PROMPT,
             temperature=0.15,
         )
-    except GeminiError:
+    except GeminiError as exc:
+        print(f"[whackiest] Gemini identity analysis failed ({exc}); using heuristic fallback.", file=sys.stderr)
         return fallback
 
     category = str(data.get("category") or fallback.category).strip().lower()
@@ -220,7 +232,8 @@ def generate_readme(
         )
         generated = _strip_outer_markdown_fence(generated).rstrip() + "\n"
         return ensure_preserved_blocks(generated, preserved_blocks), identity
-    except GeminiError:
+    except GeminiError as exc:
+        print(f"[whackiest] Gemini README generation failed ({exc}); using heuristic fallback.", file=sys.stderr)
         md = _render_heuristic_readme(ctx, identity)
         return ensure_preserved_blocks(md, preserved_blocks), identity
 
@@ -297,9 +310,12 @@ def _analyze_identity_heuristic(ctx: RepoContext) -> ProjectIdentity:
     techs = _detect_technologies(ctx, corpus)
     funcs = _extract_functionalities_from_commits_or_files(ctx)
 
+    display_cat = CATEGORY_DISPLAY_NAMES.get(primary_cat, primary_cat)
+    article = "An" if display_cat[0].lower() in "aeiou" else "A"
+
     return ProjectIdentity(
         project_name=ctx.name,
-        tagline=f"A {primary_cat} project built with {', '.join(techs[:3]) or 'modern tools'}.",
+        tagline=f"{article} {display_cat} project built with {', '.join(techs[:3]) or 'modern tools'}.",
         category=primary_cat,
         secondary_categories=secondary,
         technologies=techs,

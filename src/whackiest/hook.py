@@ -132,6 +132,28 @@ def run_prepare_commit_msg(
     return 0
 
 
+def run_interactive_commit(repo_path: Optional[Path] = None, *, use_llm: bool = True) -> int:
+    """Classify staged changes, run interactive review, and commit directly without opening an external editor."""
+    from .git_utils import run_git
+
+    repo_root = get_repo_root(cwd=repo_path)
+    changes = get_staged_changes(cwd=repo_root)
+    if not changes.files:
+        sys.stderr.write("[whackiest] No staged changes found. Stage files with `git add` first.\n")
+        return 1
+
+    result = classify_staged_changes(changes, use_llm=use_llm)
+    approved = _interactive_review(result, changes, sys.stdin, sys.stdout, use_llm=use_llm)
+    if approved is None:
+        sys.stdout.write("\n[whackiest] Commit aborted by developer.\n")
+        return 1
+
+    out = run_git(["commit", "-m", approved], cwd=repo_root)
+    if out.strip():
+        sys.stdout.write(out)
+    return 0
+
+
 def run_commit_msg_validation(commit_msg_file: Path) -> int:
     """Git `commit-msg` handler: enforce `<prefix>: <description>` convention."""
     if not commit_msg_file.exists():

@@ -219,7 +219,8 @@ def _score_source_file(rel_path: str, full_path: Path) -> int:
 
 def _read_text_safe(path: Path, *, max_chars: int = 4000) -> str:
     try:
-        text = path.read_text(encoding="utf-8", errors="replace")
+        # utf-8-sig transparently strips Windows PowerShell UTF-8 BOMs
+        text = path.read_text(encoding="utf-8-sig", errors="replace")
     except OSError:
         return ""
     if len(text) > max_chars:

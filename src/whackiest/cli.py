@@ -16,6 +16,7 @@ from .git_utils import GitError, get_repo_root, get_staged_changes
 from .hook import (
     install_hooks,
     run_commit_msg_validation,
+    run_interactive_commit,
     run_prepare_commit_msg,
     uninstall_hooks,
 )
@@ -46,6 +47,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_classify.add_argument("--repo", type=Path, default=None, help="Target Git repository path")
     p_classify.add_argument("--offline", action="store_true", help="Force offline heuristic classification (no API call)")
     p_classify.add_argument("--json", action="store_true", dest="as_json", help="Print structured JSON output")
+
+    # commit (interactive helper without extra editor popup)
+    p_commit = sub.add_parser("commit", help="Classify staged changes, review interactively, and commit directly")
+    p_commit.add_argument("--repo", type=Path, default=None, help="Target Git repository path")
+    p_commit.add_argument("--offline", action="store_true", help="Force offline heuristic classification")
 
     # validate
     p_validate = sub.add_parser("validate", help="Validate a commit message against the wHACKiest convention")
@@ -116,6 +122,9 @@ def main(argv: Optional[List[str]] = None) -> int:
                 file=sys.stderr,
             )
             return 1
+
+        if args.command == "commit":
+            return run_interactive_commit(repo_path=args.repo, use_llm=not args.offline)
 
         if args.command == "classify":
             repo_root = get_repo_root(cwd=args.repo)
