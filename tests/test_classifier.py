@@ -20,6 +20,8 @@ class TestCommitValidation(unittest.TestCase):
         self.assertFalse(is_valid_commit_message("feat: add google login"))
         self.assertFalse(is_valid_commit_message("fixed a bug"))
         self.assertFalse(is_valid_commit_message("whack:"))
+        self.assertFalse(is_valid_commit_message("whack: ."))
+        self.assertFalse(is_valid_commit_message("whack: ok"))
         self.assertFalse(is_valid_commit_message(""))
 
     def test_clean_description(self) -> None:
@@ -51,10 +53,11 @@ class TestHeuristicClassifier(unittest.TestCase):
         changes = StagedChanges(
             files=[StagedFile(status="A", path="src/model_pipeline.py")],
             stat="src/model_pipeline.py | 85 ++++++++",
-            diff="+++ b/src/model_pipeline.py\n+import torch\n+def predict(embedding):\n+    return inference(embedding)\n",
+            diff="+++ b/src/model_pipeline.py\n+import torch\n+def predict_risk(embedding):\n+    return inference(embedding)\n",
         )
         res = classify_heuristic(changes)
         self.assertEqual(res.primary.prefix, "brainwave")
+        self.assertIn("predict risk", res.primary.description)
 
     def test_mixed_changes_flagged_as_ambiguous(self) -> None:
         changes = StagedChanges(

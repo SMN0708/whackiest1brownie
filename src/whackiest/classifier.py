@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-from .config import CATEGORIES, CATEGORY_MAP, VALID_PREFIXES
+from .config import CATEGORY_MAP
 from .git_utils import StagedChanges, StagedFile
 from .llm import GeminiClient, GeminiError
 
@@ -49,11 +49,15 @@ Available categories (choose ONLY from these exact prefixes):
 - checkpoint: Testing and validation (unit/integration/e2e tests, test fixtures, linters, validation checks)
 
 Rules:
-1. Analyze the ACTUAL code diff, not just file names.
-2. Write a concise, imperative, specific description (lowercase start, no trailing period, <= 65 chars).
-   Good: "resolve API timeout issue", "implement prediction pipeline", "improve dashboard layout"
-   Bad: "update files", "fix stuff", "changes to app.py"
-3. If the staged diff spans multiple distinct categories (e.g., both UI polish and a bug fix) or is genuinely ambiguous, set "is_ambiguous": true, list the involved prefixes in "mixed_categories", provide a short helpful "warning" (e.g., suggesting splitting commits or explaining the trade-off), and include 1-2 strong alternatives.
+1. Analyze BOTH the changed filenames and the actual code hunks (`+`/`-` lines) to determine the true intent of the change.
+2. Write a sharp, imperative, action-oriented description (lowercase start, no trailing period, <= 65 chars).
+   - Good: "prevent login crash on empty password", "implement prediction pipeline", "improve dashboard layout"
+   - STRICTLY BANNED vague words/phrases: "update", "fix bug", "fix issue", "misc changes", "various", "stuff", "changes to <file>"
+3. If the staged diff mixes multiple distinct categories (e.g., a bug fix `unbreak` + a UI tweak `polish`) or is genuinely ambiguous, DO NOT blindly guess:
+   - Set "is_ambiguous": true
+   - List every involved prefix in "mixed_categories"
+   - Explain briefly in "warning" WHY they overlap (referencing the specific files/changes) and suggest choosing one or cancelling to split the commit
+   - Provide 1-2 strong alternatives with concrete descriptions
 4. Return ONLY valid JSON matching this schema:
 {
   "primary": {
@@ -88,7 +92,7 @@ def clean_description(desc: str, prefix: str) -> str:
     # Collapse whitespace
     text = re.sub(r"\s+", " ", text)
     if not text:
-        text = "update project files"
+        text = CATEGORY_MAP[prefix].purpose.lower() if prefix in CATEGORY_MAP else "modify repository files"
     if len(text) > 72:
         text = text[:69].rstrip() + "..."
     return text
@@ -357,12 +361,15 @@ def classify_heuristic(changes: StagedChanges) -> ClassificationResult:
         else:
             scores["whack"] += 0.6
 
-    # 2. Diff content keyword signals (only inspect added/modified lines)
-    added_lines = "\n".join(
-        line[1:] for line in diff_lower.splitlines() if line.startswith("+") and not line.startswith("+++")
+    # 2. Diff content keyword signals (inspect both added `+` and removed `-` hunks)
+    changed_lines = "\n".join(
+        line[1:]
+        for line in diff_lower.splitlines()
+        if (line.startswith("+") or line.startswith("-"))
+        and not line.startswith(("+++", "---"))
     )
     for cat, keywords in _DIFF_KEYWORDS.items():
-        hits = [kw for kw in keywords if kw in added_lines]
+        hits = [kw for kw in keywords if kw in changed_lines]
         if hits:
             scores[cat] += min(3.0, 0.8 * len(hits))
             reasons[cat].append(f"matched keywords: {', '.join(hits[:3])}")
@@ -375,11 +382,13 @@ def classify_heuristic(changes: StagedChanges) -> ClassificationResult:
     ranked = sorted(scores.items(), key=lambda kv: kv[1], reverse=True)
     total_score = sum(s for _, s in ranked) or 1.0
 
+    added_symbols = _extract_added_symbols(changes.diff)
+
     top_prefix, top_score = ranked[0]
     primary_conf = round(min(0.92, max(0.35, top_score / total_score)), 2)
     primary = ClassificationCandidate(
         prefix=top_prefix,
-        description=_synthesize_description(top_prefix, changes.files, added_files),
+        description=_synthesize_description(top_prefix, changes.files, added_files, added_symbols),
         confidence=primary_conf,
         reason="; ".join(reasons[top_prefix][:2]) or CATEGORY_MAP[top_prefix].purpose,
     )
@@ -393,7 +402,7 @@ def classify_heuristic(changes: StagedChanges) -> ClassificationResult:
         alternatives.append(
             ClassificationCandidate(
                 prefix=prefix,
-                description=_synthesize_description(prefix, changes.files, added_files),
+                description=_synthesize_description(prefix, changes.files, added_files, added_symbols),
                 confidence=conf,
                 reason="; ".join(reasons[prefix][:2]) or CATEGORY_MAP[prefix].purpose,
             )
@@ -404,9 +413,12 @@ def classify_heuristic(changes: StagedChanges) -> ClassificationResult:
     is_ambiguous = len(mixed_categories) > 1 or primary_conf < 0.55
     warning = ""
     if len(mixed_categories) > 1:
+        overlap_details = "; ".join(
+            f"{cat} ({reasons[cat][0]})" if reasons[cat] else cat for cat in mixed_categories
+        )
         warning = (
-            f"Staged changes touch multiple categories ({', '.join(mixed_categories)}). "
-            "Consider picking the dominant category or splitting into separate commits."
+            f"Mixed categories detected: {overlap_details}. "
+            "Pick an alternative below, edit the message, or press [Q] to split into separate commits."
         )
     elif is_ambiguous:
         warning = "Low confidence classification; please review or edit the suggested message."
@@ -421,25 +433,44 @@ def classify_heuristic(changes: StagedChanges) -> ClassificationResult:
     )
 
 
+_SYMBOL_RE = re.compile(
+    r"^\+\s*(?:async\s+)?(?:def|class|function)\s+([A-Za-z_][A-Za-z0-9_]*)",
+    re.MULTILINE,
+)
+
+
+def _extract_added_symbols(diff: str) -> List[str]:
+    """Extract newly added function/class names from diff hunks for sharper offline summaries."""
+    symbols: List[str] = []
+    for match in _SYMBOL_RE.finditer(diff):
+        name = match.group(1)
+        if not name.startswith("__") and name not in symbols:
+            symbols.append(name)
+        if len(symbols) >= 2:
+            break
+    return symbols
+
+
 def _synthesize_description(
     prefix: str,
     files: List[StagedFile],
     added_files: List[StagedFile],
+    added_symbols: Optional[List[str]] = None,
 ) -> str:
     verb_map = {
         "whack": "add" if added_files else "implement",
-        "unbreak": "fix issue in",
-        "polish": "improve UI in",
-        "brainwave": "implement AI/ML logic in",
+        "unbreak": "resolve error handling in",
+        "polish": "refine UI styling in",
+        "brainwave": "implement ML pipeline in",
         "experiment": "prototype",
         "blueprint": "refactor",
-        "scribble": "update documentation for",
+        "scribble": "document",
         "tune": "optimize",
         "checkpoint": "add tests for",
     }
-    verb = verb_map.get(prefix, "update")
+    verb = verb_map.get(prefix, "implement")
     if not files:
-        return f"{verb} project changes"
+        return clean_description(f"{verb} staged changes", prefix)
 
     stems = []
     for sf in files[:3]:
@@ -450,4 +481,9 @@ def _synthesize_description(
     target = ", ".join(stems) if stems else Path(files[0].path).name
     if len(files) > 3:
         target += f" and {len(files) - 3} more files"
+
+    if added_symbols and len(files) == 1:
+        sym = added_symbols[0].replace("_", " ")
+        return clean_description(f"{verb} {sym} in {target}", prefix)
+
     return clean_description(f"{verb} {target}", prefix)

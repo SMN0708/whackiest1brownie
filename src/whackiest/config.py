@@ -163,10 +163,15 @@ def get_gemini_model() -> str:
 
 
 def is_valid_commit_message(message: str) -> bool:
-    """Return True if the first non-empty, non-comment line matches `<prefix>: <description>`."""
+    """Return True if the first non-empty, non-comment line matches `<prefix>: <meaningful description>`."""
     for line in message.splitlines():
         stripped = line.strip()
         if not stripped or stripped.startswith("#"):
             continue
-        return bool(COMMIT_PATTERN.match(stripped))
+        match = COMMIT_PATTERN.match(stripped)
+        if not match:
+            return False
+        desc = match.group("description").strip()
+        # Require at least 3 alphanumeric characters so messages like `whack: .` are rejected
+        return sum(ch.isalnum() for ch in desc) >= 3
     return False

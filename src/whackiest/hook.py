@@ -92,15 +92,12 @@ def run_prepare_commit_msg(
     use_llm: bool = True,
 ) -> int:
     """Git `prepare-commit-msg` handler: analyze staged diff and let dev review/edit/approve."""
-    # Do not interfere with merge, squash, or amend commits
-    if commit_source in {"merge", "squash", "commit"}:
+    # Do not interfere with merge, squash, amend, or explicit `-m` commits
+    # (explicit `-m` messages are validated by the strict `commit-msg` gatekeeper)
+    if commit_source in {"merge", "squash", "commit", "message"}:
         return 0
 
     existing_text = commit_msg_file.read_text(encoding="utf-8", errors="replace") if commit_msg_file.exists() else ""
-
-    # If user explicitly supplied `-m "<valid whackiest message>"`, keep it untouched
-    if commit_source == "message" and is_valid_commit_message(existing_text):
-        return 0
 
     repo_root = get_repo_root()
     changes = get_staged_changes(cwd=repo_root)
@@ -143,7 +140,10 @@ def run_interactive_commit(repo_path: Optional[Path] = None, *, use_llm: bool = 
         return 1
 
     result = classify_staged_changes(changes, use_llm=use_llm)
-    approved = _interactive_review(result, changes, sys.stdin, sys.stdout, use_llm=use_llm)
+    try:
+        approved = _interactive_review(result, changes, sys.stdin, sys.stdout, use_llm=use_llm)
+    except KeyboardInterrupt:
+        approved = None
     if approved is None:
         sys.stdout.write("\n[whackiest] Commit aborted by developer.\n")
         return 1
@@ -244,8 +244,9 @@ def _interactive_review(
                     f"   [{idx}] {alt.message}  ({int(alt.confidence * 100)}% — {alt.reason})\n"
                 )
 
+        quit_label = "[Q]uit (split commit)" if current.is_ambiguous else "[Q]uit"
         tty_out.write(
-            "\n Actions: [A]ccept (Enter) | [E]dit | [C]hange prefix | [1-3] Pick alt | [R]egenerate | [Q]uit\n"
+            f"\n Actions: [A]ccept (Enter) | [E]dit | [C]hange prefix | [1-3] Pick alt | [R]egenerate | {quit_label}\n"
             " Choice: "
         )
         tty_out.flush()

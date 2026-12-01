@@ -122,13 +122,13 @@ Return ONLY valid JSON:
 README_SYSTEM_PROMPT = """You are an expert technical writer generating a personalized, high-signal README.md for a real software repository.
 
 Strict Guidelines:
-1. Tailor the document structure and tone to the project's actual category and purpose — DO NOT use a generic boilerplate template.
+1. Tailor the document structure and tone to the project's actual category and purpose — NEVER use a generic boilerplate template or filler phrases ("Welcome to...", "This project aims to...", empty TODO sections).
    - AI/ML projects: emphasize models, prompts/pipelines, datasets, and evaluation metrics.
    - Fintech projects: emphasize financial use case, transaction workflows, and security/compliance considerations.
    - Web apps: emphasize features, architecture, setup, and user experience.
    - Developer tools: emphasize installation, commands/flags, configuration, and workflow integrations.
 2. Ground every single claim, command, file path, and technology in the provided repository contents. Never invent endpoints, CLI flags, or metrics that aren't supported by the repo.
-3. Preserve valuable existing documentation from the current README.md (custom badges, screenshots, demo links, team credits, deployment URLs, custom notes) unless directly contradicted by newer code.
+3. Preserve valuable existing human-written documentation from the current README.md (custom badges, screenshots, demo links, team credits, deployment URLs, custom sections) unless directly contradicted by newer code.
 4. Keep any `<!-- whackiest:preserve:start --> ... <!-- whackiest:preserve:end -->` blocks completely intact and verbatim.
 5. Make it crisp, scannable, and developer-friendly using clean GitHub-Flavored Markdown (tables, code blocks, concise bullets).
 6. Return ONLY the final Markdown content for README.md (no outer triple-backtick wrapper around the whole file).
@@ -396,30 +396,40 @@ def _render_heuristic_readme(ctx: RepoContext, identity: ProjectIdentity) -> str
         lines += [f"- {f}" for f in identity.key_functionalities]
         lines.append("")
 
-    # Category-tailored section
+    # Category-tailored section grounded in actual repository modules
+    core_modules = ", ".join(f"`{k}`" for k in list(ctx.key_files.keys())[:5]) or "See project structure"
     if identity.category == "ai-ml":
         lines += [
             "## Models, Datasets & Evaluation",
             "",
-            "- **Pipeline modules:** " + (", ".join(f"`{k}`" for k in list(ctx.key_files.keys())[:4]) or "See source tree"),
-            "- Configure `GEMINI_API_KEY` to enable full AI-powered analysis of models, datasets, and metrics.",
+            f"- **Pipeline & model modules:** {core_modules}",
             "",
         ]
     elif identity.category == "fintech":
         lines += [
             "## Financial Workflows & Security Considerations",
             "",
-            "- **Core modules:** " + (", ".join(f"`{k}`" for k in list(ctx.key_files.keys())[:4]) or "See source tree"),
-            "- Ensure secrets, API keys, and sensitive financial payloads are stored in environment variables and never committed.",
+            f"- **Core transaction modules:** {core_modules}",
+            "",
+        ]
+    elif identity.category == "web-app":
+        lines += [
+            "## Architecture & Application Modules",
+            "",
+            f"- **Key source files:** {core_modules}",
             "",
         ]
     elif identity.category == "devtool":
         lines += [
             "## Commands & Integrations",
             "",
-            "- **Entrypoints:** " + (", ".join(f"`{k}`" for k in list(ctx.key_files.keys())[:4]) or "See source tree"),
+            f"- **Entrypoints & modules:** {core_modules}",
             "",
         ]
+
+    setup_cmds = _infer_setup_commands(ctx)
+    if setup_cmds:
+        lines += ["## Installation & Setup", "", "```bash", *setup_cmds, "```", ""]
 
     if identity.technologies:
         lines += ["## Tech Stack", ""]
@@ -435,3 +445,19 @@ def _render_heuristic_readme(ctx: RepoContext, identity: ProjectIdentity) -> str
         lines.append("")
 
     return "\n".join(lines).rstrip() + "\n"
+
+
+def _infer_setup_commands(ctx: RepoContext) -> List[str]:
+    """Derive concrete setup commands strictly from manifests present in the repository."""
+    cmds: List[str] = []
+    if "pyproject.toml" in ctx.manifests:
+        cmds.append("pip install -e .")
+    elif "requirements.txt" in ctx.manifests:
+        cmds.append("pip install -r requirements.txt")
+    if "package.json" in ctx.manifests:
+        cmds.append("npm install")
+    if "Cargo.toml" in ctx.manifests:
+        cmds.append("cargo build")
+    if "go.mod" in ctx.manifests:
+        cmds.append("go mod tidy")
+    return cmds
